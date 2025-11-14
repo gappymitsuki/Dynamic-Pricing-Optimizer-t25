@@ -1,0 +1,160 @@
+// Gappy Platform - Database Schema
+// Dynamic Pricing Optimizer v1 - Required Models
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../generated/client"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Activity model - represents things-to-do experiences
+model Activity {
+  id             String        @id @default(cuid())
+  title          String
+  category       String        // e.g. "FOOD", "WALK", "NIGHTLIFE", "CULTURE"
+  description    String?       @db.Text
+  basePriceJpy   Int?          // nominal price
+  minPriceJpy    Int?          // lower bound if variable pricing
+  maxPriceJpy    Int?          // upper bound if variable pricing
+  isActive       Boolean       @default(true)
+  supplierId     String?
+  supplier       Supplier?     @relation(fields: [supplierId], references: [id])
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  reservations   Reservation[]
+  eventLogs      EventLog[]
+
+  @@index([category])
+  @@index([supplierId])
+  @@index([isActive])
+}
+
+// Reservation model - confirmed bookings with commission data
+model Reservation {
+  id                String   @id @default(cuid())
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  activity          Activity @relation(fields: [activityId], references: [id])
+  activityId        String
+
+  partnerId         String?  // hotel/DMO/channel partner if applicable
+  supplierId        String?
+  supplier          Supplier? @relation(fields: [supplierId], references: [id])
+
+  status            String   // "CONFIRMED", "CANCELLED", "PENDING", "COMPLETED"
+
+  // Financial data for pricing analysis
+  grossAmountJpy    Int      // GMV per reservation (total booking value)
+  commissionRatePct Float    // e.g. 0.15 = 15% commission rate
+  commissionJpy     Int      // actual commission earned = grossAmountJpy * commissionRatePct
+
+  // Guest information
+  guestName         String?
+  guestEmail        String?
+  guestCount        Int      @default(1)
+
+  // Booking reference
+  bookingReference  String?  @unique
+  externalId        String?  // provider's booking ID if applicable
+
+  @@index([activityId])
+  @@index([partnerId])
+  @@index([supplierId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+// EventLog model - tracks user behavior and funnel metrics
+model EventLog {
+  id          String   @id @default(cuid())
+  createdAt   DateTime @default(now())
+
+  eventType   String   // "ACTIVITY_VIEW", "BOOKING_INTENT_CREATED", "BOOKING_REDIRECT_PERFORMED", "BOOKING_CONFIRMED"
+
+  activityId  String?
+  activity    Activity? @relation(fields: [activityId], references: [id])
+
+  partnerId   String?  // channel/partner context
+  sessionId   String?  // user session identifier
+  userId      String?  // logged-in user if applicable
+
+  // Additional context stored as JSON
+  payload     Json?    // flexible storage for event-specific data
+
+  // Browser/device info
+  userAgent   String?
+  ipAddress   String?
+
+  @@index([eventType])
+  @@index([activityId])
+  @@index([partnerId])
+  @@index([sessionId])
+  @@index([createdAt])
+}
+
+// Supplier model - activity providers/hosts
+model Supplier {
+  id              String        @id @default(cuid())
+  name            String
+  email           String?       @unique
+  contactName     String?
+  phone           String?
+
+  isActive        Boolean       @default(true)
+  deactivatedAt   DateTime?     // when supplier was deactivated
+  deactivationReason String?    // reason for deactivation
+
+  // Business information
+  businessType    String?       // "individual", "company", "tourism_board"
+  registrationNumber String?    // business registration if applicable
+
+  // Performance tracking
+  totalBookings   Int           @default(0)
+  totalRevenueJpy Int           @default(0)
+  averageRating   Float?
+
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  activities      Activity[]
+  reservations    Reservation[]
+
+  @@index([isActive])
+  @@index([deactivatedAt])
+}
+
+// BookingIntent model - tracks booking attempts (alternative/supplement to Reservation)
+model BookingIntent {
+  id              String   @id @default(cuid())
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  activityId      String
+  partnerId       String?
+  sessionId       String?
+
+  // Intent details
+  requestedDate   DateTime?
+  guestCount      Int?
+  estimatedPriceJpy Int?
+
+  // Conversion tracking
+  didRedirect     Boolean  @default(false)
+  didConvert      Boolean  @default(false)
+  convertedAt     DateTime?
+
+  // Link to actual reservation if converted
+  reservationId   String?  @unique
+
+  @@index([activityId])
+  @@index([partnerId])
+  @@index([sessionId])
+  @@index([createdAt])
+  @@index([didConvert])
+}
